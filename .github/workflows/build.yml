@@ -1,0 +1,155 @@
+name: Compilar Instaladores Multiplataforma
+
+on:
+  push:
+    branches: [ "main" ]
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias y PyInstaller
+        run: |
+          pip install pyserial pyinstaller
+      - name: Empaquetar ejecutable Windows
+        run: |
+          pyinstaller --noconfirm --windowed --name "CibersparIDE" --add-data "gestores.py;." ciberspar_ide.py
+      - name: Crear version Portatil (.zip)
+        run: |
+          Compress-Archive -Path "dist\CibersparIDE\*" -DestinationPath "Ciberspar-IDE-Windows-Portable.zip"
+      - name: Compilar Instalador Inno Setup (.exe)
+        run: |
+          iscc packaging\setup_windows.iss
+      - name: Subir artefactos Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-releases
+          path: |
+            Ciberspar-IDE-Windows-Portable.zip
+            packaging\Output\Ciberspar-IDE-Windows-Setup.exe
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias y PyInstaller
+        run: |
+          pip install pyserial pyinstaller
+      - name: Empaquetar App macOS (.app)
+        run: |
+          pyinstaller --noconfirm --windowed --name "Ciberspar IDE" --add-data "gestores.py:." ciberspar_ide.py
+      - name: Crear imagen de disco (.dmg)
+        run: |
+          mkdir -p dmg_root
+          cp -R "dist/Ciberspar IDE.app" dmg_root/
+          ln -s /Applications dmg_root/Applications
+          hdiutil create -volname "Ciberspar IDE" -srcfolder dmg_root -ov -format UDZO "Ciberspar-IDE-macOS.dmg"
+      - name: Subir artefacto macOS
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-releases
+          path: Ciberspar-IDE-macOS.dmg
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar herramientas de empaquetado Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pip python3-tk dpkg-dev rpm file wget
+          pip install pyserial pyinstaller
+      - name: Compilar binario Linux y crear .deb y .rpm
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "ciberspar-ide" --add-data "gestores.py:." ciberspar_ide.py
+          mkdir -p deb_pkg/DEBIAN deb_pkg/usr/local/bin deb_pkg/usr/share/applications deb_pkg/usr/share/icons/hicolor/scalable/apps
+          cp dist/ciberspar-ide deb_pkg/usr/local/bin/
+          cp icon.svg deb_pkg/usr/share/icons/hicolor/scalable/apps/ciberspar-ide.svg || true
+          cat << 'CTRL' > deb_pkg/DEBIAN/control
+          Package: ciberspar-ide
+          Version: 1.0.0
+          Section: devel
+          Priority: optional
+          Architecture: amd64
+          Maintainer: ciberspar
+          Description: IDE nativo y ultraliviano para Arduino y microcontroladores
+          CTRL
+          cat << 'DSK' > deb_pkg/usr/share/applications/ciberspar-ide.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=Ciberspar IDE
+          Exec=/usr/local/bin/ciberspar-ide
+          Icon=ciberspar-ide
+          Categories=Development;Electronics;
+          DSK
+          dpkg-deb --build deb_pkg ciberspar-ide_1.0.0_amd64.deb
+          mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cat << 'SPEC' > ~/rpmbuild/SPECS/ciberspar-ide.spec
+          Name: ciberspar-ide
+          Version: 1.0.0
+          Release: 1
+          Summary: IDE nativo para Arduino
+          License: MIT
+          %description
+          IDE nativo y ultraliviano para Arduino y microcontroladores
+          %install
+          mkdir -p %{buildroot}/usr/local/bin
+          cp %{_sourcedir}/ciberspar-ide %{buildroot}/usr/local/bin/
+          %files
+          /usr/local/bin/ciberspar-ide
+          SPEC
+          cp dist/ciberspar-ide ~/rpmbuild/SOURCES/
+          rpmbuild -bb ~/rpmbuild/SPECS/ciberspar-ide.spec
+          cp ~/rpmbuild/RPMS/x86_64/*.rpm ./ciberspar-ide-1.0.0.rpm
+      - name: Crear AppImage portable Linux
+        run: |
+          mkdir -p AppDir/usr/bin
+          cp dist/ciberspar-ide AppDir/usr/bin/
+          cp icon.svg AppDir/ciberspar-ide.svg || true
+          printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "${0}")")"\nexec "$HERE/usr/bin/ciberspar-ide" "$@"\n' > AppDir/AppRun
+          chmod +x AppDir/AppRun
+          cat << 'DSK' > AppDir/ciberspar-ide.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=Ciberspar IDE
+          Exec=ciberspar-ide
+          Icon=ciberspar-ide
+          Categories=Development;
+          DSK
+          wget -q https://github.com -O appimagetool
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir Ciberspar-IDE-x86_64.AppImage
+      - name: Subir artefactos Linux
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-releases
+          path: |
+            ciberspar-ide_1.0.0_amd64.deb
+            ciberspar-ide-1.0.0.rpm
+            Ciberspar-IDE-x86_64.AppImage
+
+  publicar-release:
+    needs: [build-windows, build-macos, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: todos_los_paquetes
+      - name: Publicar en GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: Ciberspar IDE v1.0.0 (Multiplataforma)
+          files: todos_los_paquetes/**/*

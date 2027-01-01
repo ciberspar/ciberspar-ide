@@ -128,7 +128,7 @@ jobs:
           Icon=ciberspar-ide
           Categories=Development;
           DSK
-          wget -q https://github.com -O appimagetool
+          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -O appimagetool
           chmod +x appimagetool
           ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir Ciberspar-IDE-x86_64.AppImage
       - name: Subir artefactos Linux
